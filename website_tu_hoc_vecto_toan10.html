@@ -68,6 +68,7 @@ details{margin-top:14px;border:1px solid var(--border);border-radius:12px;paddin
 body.docopen .main{margin-right:min(46vw,900px)}body.docopen.docwide .main{margin-right:62vw}body.docopen #docFab{display:none}
 @media(max-width:900px){#docPanel,#docPanel.wide{top:auto;left:0;width:100%;min-width:0;max-width:none;height:64vh;border-radius:18px 18px 0 0;transform:translateY(105%)}#docPanel.open{transform:none}body.docopen .main,body.docopen.docwide .main{margin-right:0;padding-bottom:66vh}}
 .pubwarn{background:#fffbeb;border:1px solid #fcd34d;color:#78350f;border-radius:12px;padding:10px 14px;margin:-4px 0 12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;line-height:1.5}.pubwarn button{margin-left:auto}
+.pubopt{border:1px solid var(--border);border-radius:12px;padding:12px 14px;background:#fafafa}.pubopt h4{margin:0 0 8px}.ghgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.ghgrid label,.pubopt>label{display:block;font-size:13px;font-weight:600;color:#334155}.ghgrid input,.pubopt input{width:100%;margin-top:3px}@media(max-width:700px){.ghgrid{grid-template-columns:1fr}}
 .pubcard{border:2px solid #86efac;margin-bottom:16px}.pubstate{border-radius:10px;padding:8px 12px;margin:8px 0 12px;font-size:14px}.pubstate.ok{background:#f0fdf4;color:#14532d}.pubstate.bad{background:#fffbeb;color:#78350f}.pubsteps{line-height:1.8;padding-left:22px;margin:0}.pubsteps li{margin-bottom:10px}
 .dlbar{display:flex;gap:10px;align-items:center;justify-content:flex-end;margin:-6px 0 12px;flex-wrap:wrap;font-size:14px}
 .dlgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.dlgrid label{font-size:12.5px;font-weight:600;color:var(--muted);margin:0}.dlgrid input,.dlgrid select{margin-top:3px;padding:7px 8px}@media(max-width:600px){.dlgrid{grid-template-columns:1fr 1fr}}.dlcard{max-height:92vh;overflow:auto;max-width:600px!important;text-align:left}.dlopt{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--border);border-radius:12px;margin:8px 0;cursor:pointer}.dlopt input{width:18px;height:18px;flex:none;margin-top:2px}.dlopt .sub{display:block;font-size:13px;color:var(--muted);font-weight:500}.dlopt.subopt{margin-left:28px;padding:6px 12px;border-style:dashed}
@@ -165,18 +166,25 @@ async function idbReplaceAll(list){await idbClear();for(const m of list)await id
 
 const EMB=(()=>{try{return JSON.parse(document.getElementById("vec-data").textContent)}catch(e){return null}})();
 const LIVE=!!(EMB&&EMB.live);/* trang đang chạy từ link Google Apps Script */
-const STUDENT_ONLY=!LIVE&&!!(EMB&&EMB.studentOnly)&&location.hash!=="#giaovien";
+const STUDENT_ONLY=!LIVE&&(!!(EMB&&EMB.studentOnly)||/ban-hoc-sinh/i.test(decodeURIComponent(location.pathname)))&&location.hash!=="#giaovien";
+const DATA_FILE="noi-dung-vecto10.json";let REMOTE_AT=0,REMOTE_ST="";
 let questions=[],materials=[];
 function cleanMats(list){return (list||[]).map(m=>({...m,id:String(m.id||newId()).replace(/[^\w-]/g,""),...(m.fileId?{fileId:String(m.fileId).replace(/[^\w-]/g,"")}:{})}))}
 let EXTRA=(()=>{try{return JSON.parse(localStorage.getItem("vec_extra")||"{}")}catch(e){return{}}})();
 let CFG=(()=>{try{return JSON.parse(localStorage.getItem("vec_cfg")||"{}")}catch(e){return{}}})();
 function saveCfg(){localStorage.setItem("vec_cfg",JSON.stringify(CFG))}
+/* Đọc tệp nội dung đặt cùng thư mục trên GitHub (noi-dung-vecto10.json) – chọn bản mới nhất giữa: tệp đó, dữ liệu gói trong trang, dữ liệu trên máy */
+async function fetchRemote(){if(LIVE||!/^https?:$/.test(location.protocol))return null;try{let ac=new AbortController(),tm=setTimeout(()=>ac.abort(),6000);
+ let r=await fetch(new URL(DATA_FILE+"?t="+Date.now(),location.href),{cache:"no-store",signal:ac.signal});clearTimeout(tm);if(!r.ok){REMOTE_ST=r.status===404?"none":"err";return null}
+ let d=await r.json();if(!d||d.app!=="vecto10"||!Array.isArray(d.questions)){REMOTE_ST="bad";return null}REMOTE_AT=Number(d.savedAt)||0;REMOTE_ST="ok";return d}catch(e){REMOTE_ST="err";return null}}
+async function pickSource(localAt){let best=EMB&&!EMB.live&&EMB.savedAt>localAt?EMB:null,rm=await fetchRemote();if(rm&&rm.savedAt>Math.max(localAt,best?best.savedAt:0))best=rm;return best}
+let SRC=null;
 const ready=(async()=>{
  let localAt=Number(localStorage.getItem("vec_savedAt")||0);
  if(LIVE){EXTRA=EMB.extra||{};questions=Array.isArray(EMB.questions)&&EMB.questions.length?EMB.questions:defaultQuestions.map(q=>({...q}));materials=cleanMats(EMB.materials);if(EMB.cfg&&EMB.cfg.syncUrl){CFG={...CFG,syncUrl:EMB.cfg.syncUrl};saveCfg()}}
- else if(EMB&&EMB.savedAt>localAt){
-  questions=EMB.questions||[];materials=cleanMats(EMB.materials);if(EMB.extra){EXTRA=EMB.extra;localStorage.setItem("vec_extra",JSON.stringify(EXTRA))}if(EMB.cfg){CFG={...CFG,syncUrl:EMB.cfg.syncUrl||""};saveCfg()}
-  localStorage.setItem("vec_questions",JSON.stringify(questions));localStorage.setItem("vec_savedAt",String(EMB.savedAt));
+ else if((SRC=await pickSource(localAt))){
+  questions=SRC.questions||[];materials=cleanMats(SRC.materials);if(SRC.extra){EXTRA=SRC.extra;localStorage.setItem("vec_extra",JSON.stringify(EXTRA))}if(SRC.cfg){CFG={...CFG,syncUrl:SRC.cfg.syncUrl||CFG.syncUrl||""};saveCfg()}
+  localStorage.setItem("vec_questions",JSON.stringify(questions));localStorage.setItem("vec_savedAt",String(SRC.savedAt));
   try{await idbReplaceAll(materials)}catch(e){console.warn(e)}
  }else{
   questions=JSON.parse(localStorage.getItem("vec_questions")||"null")||defaultQuestions.map(q=>({...q}));
@@ -1447,20 +1455,42 @@ function stShare(){let sz=totalSize(),ck=runCheck("all").sum,bad=ck.fix+ck.err+c
  <div style="margin-top:16px"><button class="danger small" onclick="resetAll()">↺ Xóa hết, quay về câu hỏi mẫu ban đầu</button></div></div></div>`}
 function bundle(extra){return Object.assign({app:"vecto10",savedAt:Date.now(),questions,materials,extra:EXTRA,cfg:{syncUrl:CFG.syncUrl||""}},extra||{})}
 const PUB_NAME="website_tu_hoc_vecto_toan10.html";
-function pubAt(){return Math.max(Number(localStorage.getItem("vec_pubAt")||0),Number(EMB&&EMB.savedAt||0))}
+function pubAt(){return Math.max(Number(localStorage.getItem("vec_pubAt")||0),Number(EMB&&EMB.savedAt||0),REMOTE_AT)}
+function ghCfg(){let c=readJ("vec_gh",null);if(c)return c;let h=location.hostname,seg=location.pathname.split("/").filter(Boolean),o="",r="",dir="";
+ if(/\.github\.io$/i.test(h)){o=h.split(".")[0];let isUser=false;if(seg.length&&!/\.html?$/i.test(seg[0])){r=seg[0];seg=seg.slice(1)}else{r=h;isUser=true}if(seg.length&&/\.html?$/i.test(seg[seg.length-1]))seg.pop();dir=seg.join("/")}
+ return{owner:o,repo:r,branch:"main",dir,token:""}}
+function ghPath(c){return (c.dir?c.dir.replace(/^\/|\/$/g,"")+"/":"")+DATA_FILE}
+function b64u(s){let b=new TextEncoder().encode(s),o="";for(let i=0;i<b.length;i+=0x8000)o+=String.fromCharCode.apply(null,b.subarray(i,i+0x8000));return btoa(o)}
+function ghSaveCfg(){const v=id=>(document.getElementById(id)?.value||"").trim();let old=ghCfg(),c={owner:v("ghOwner"),repo:v("ghRepo"),branch:v("ghBranch")||"main",dir:v("ghDir"),token:v("ghToken")||old.token||""};localStorage.setItem("vec_gh",JSON.stringify(c));return c}
+function ghForget(){let c=ghCfg();c.token="";localStorage.setItem("vec_gh",JSON.stringify(c));toast("Đã xóa mã truy cập GitHub khỏi máy này");studio()}
+async function ghPublish(){let c=ghSaveCfg();if(!c.owner||!c.repo)return toast("Hãy điền tên tài khoản và tên kho GitHub","err");if(!c.token)return toast("Hãy dán mã truy cập GitHub (token) trước","err");
+ let ck=runCheck("all").sum;if(ck.fix+ck.err&&!confirm(`Còn ${ck.fix} câu chưa sửa kí hiệu vectơ và ${ck.err} câu có lỗi.\nVẫn xuất bản?`))return;
+ let data=bundle(),body=JSON.stringify(data),api=`https://api.github.com/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/contents/${ghPath(c).split("/").map(encodeURIComponent).join("/")}`,H={Authorization:"Bearer "+c.token,Accept:"application/vnd.github+json"};
+ let btn=document.getElementById("ghBtn");if(btn){btn.disabled=true;btn.textContent="⏳ Đang xuất bản lên GitHub…"}
+ const why=s=>s===401?"Mã truy cập (token) sai hoặc đã hết hạn.":s===403||s===404?"Mã truy cập chưa có quyền ghi vào kho này (cần quyền Contents: Read and write) hoặc sai tên tài khoản/kho/nhánh.":s===409||s===422?"Tệp trên GitHub vừa thay đổi – hãy bấm xuất bản lại.":"Lỗi "+s;
+ try{for(let tries=0;tries<2;tries++){let sha;let g=await fetch(api+"?ref="+encodeURIComponent(c.branch)+"&t="+Date.now(),{headers:H,cache:"no-store"});if(g.ok)sha=(await g.json()).sha;else if(g.status!==404)throw new Error(why(g.status));
+   let r=await fetch(api,{method:"PUT",headers:{...H,"Content-Type":"application/json"},body:JSON.stringify({message:"Cập nhật nội dung Vectơ 10 – "+new Date().toLocaleString("vi-VN"),content:b64u(body),branch:c.branch,...(sha?{sha}:{})})});
+   if(r.ok){localStorage.setItem("vec_pubAt",String(data.savedAt));localStorage.setItem("vec_ghLast",String(Date.now()));toast("✅ Đã xuất bản lên GitHub. Khoảng 1–2 phút nữa học sinh mở trang (hoặc F5) sẽ thấy nội dung mới.");studio();return}
+   if((r.status===409||r.status===422)&&tries===0)continue;throw new Error(why(r.status))}}
+ catch(e){toast("❌ Chưa xuất bản được: "+(e.message==="Failed to fetch"?"không kết nối được GitHub – kiểm tra mạng.":e.message),"err");if(btn){btn.disabled=false;btn.textContent="🚀 Xuất bản lên GitHub ngay"}}}
+function exportJSON(){let ck=runCheck("all").sum;if(ck.fix+ck.err&&!confirm(`Còn ${ck.fix} câu chưa sửa kí hiệu vectơ và ${ck.err} câu có lỗi.\nVẫn tải về?`))return;let data=bundle();download(new Blob([JSON.stringify(data)],{type:"application/json"}),DATA_FILE);localStorage.setItem("vec_pubAt",String(data.savedAt));toast("✅ Đã tải "+DATA_FILE+". Hãy tải tệp này lên GitHub, cùng thư mục với trang web.");studio()}
 function pubDirty(){return !LIVE&&Number(localStorage.getItem("vec_savedAt")||0)>pubAt()+1000}
 function fmtWhen(ms){if(!ms)return "chưa lần nào";let d=new Date(ms);return d.toLocaleTimeString("vi-VN",{hour:"2-digit",minute:"2-digit"})+" ngày "+d.toLocaleDateString("vi-VN")}
-function pubBannerHTML(){return pubDirty()?`<div class="pubwarn"><span>⚠ <b>Có thay đổi chưa xuất bản.</b> Học sinh <b>chưa</b> thấy tài liệu, câu hỏi, phiếu mới cho đến khi cô xuất tệp và đưa lên GitHub.</span><button class="green small" onclick="stTab='share';studio()">📤 Xuất bản ngay</button></div>`:""}
-function publishCardHTML(sz){let nf=materials.filter(m=>m.kind==="file").length,dirty=pubDirty();
+function pubBannerHTML(){return pubDirty()?`<div class="pubwarn"><span>⚠ <b>Có thay đổi chưa xuất bản.</b> Học sinh <b>chưa</b> thấy tài liệu, câu hỏi, phiếu mới cho đến khi cô bấm xuất bản lên GitHub.</span><button class="green small" onclick="stTab='share';studio()">📤 Xuất bản ngay</button></div>`:""}
+function publishCardHTML(sz){let nf=materials.filter(m=>m.kind==="file").length,dirty=pubDirty(),c=ghCfg(),gh=/\.github\.io$/i.test(location.hostname);
+ let rs=REMOTE_ST==="ok"?`Tệp nội dung trên GitHub: cập nhật lúc <b>${fmtWhen(REMOTE_AT)}</b>`:REMOTE_ST==="none"?`Trên GitHub <b>chưa có</b> tệp ${DATA_FILE}`:REMOTE_ST?"Chưa đọc được tệp nội dung trên GitHub":"Trang đang mở từ máy tính, không phải từ GitHub";
  return `<div class="contentbox pubcard"><h3>📤 Xuất bản nội dung cho học sinh</h3>
- <p style="margin-top:0">Mọi chỉnh sửa của cô (tài liệu, link Google Drive, câu hỏi, phiếu học tập, danh sách lớp…) đang được lưu <b>trên trình duyệt của máy này</b>. Học sinh chỉ thấy nội dung mới sau khi cô <b>xuất tệp .html</b> và <b>đưa lên GitHub</b> thay cho tệp cũ.</p>
- <div class="pubstate ${dirty?"bad":"ok"}">${dirty?"⚠ Có thay đổi chưa xuất bản":"✅ Nội dung đã được xuất bản"} · Lần xuất gần nhất: <b>${fmtWhen(pubAt())}</b> · Hiện có ${lessons.reduce((s,l)=>s+matsOf(l.id).length,0)} tài liệu, ${questions.length} câu hỏi</div>
- <ol class="pubsteps">
-  <li><b>Tải tệp mới:</b> <button class="green" onclick="exportHTML()">⬇ Tải tệp ${PUB_NAME}</button><div class="muted">Dung lượng ước tính: ${fmtSize(ORIGINAL_HTML.length+sz*1.34)}${nf?` · có ${nf} tệp tải lên từ máy được gói kèm – nên chuyển sang link Google Drive cho nhẹ`:""}</div></li>
-  <li><b>Đưa lên GitHub:</b> mở kho <span class="mono">vector</span> trên github.com → <b>Add file</b> → <b>Upload files</b> → kéo tệp vừa tải vào (giữ nguyên tên <span class="mono">${PUB_NAME}</span>, nếu máy đổi thành “…(1).html” thì đổi lại tên trước khi tải lên) → <b>Commit changes</b>.</li>
-  <li><b>Chờ 1–2 phút</b> rồi mở lại link cũ của học sinh và bấm tải lại trang (F5). Học sinh dùng <b>đúng link cũ</b>, không cần gửi link mới; các em tự nhận nội dung mới khi mở trang.</li>
- </ol>
- <label class="check" style="margin-top:6px"><input type="checkbox" id="hideTeacher"> Ẩn nút “Chế độ giáo viên” trong tệp <span class="muted">(khi đó cô vào quản trị bằng cách thêm <span class="mono">#giaovien</span> vào cuối link)</span></label></div>`}
+ <p style="margin-top:0">Trang web và nội dung được tách thành <b>2 tệp nằm cùng thư mục trên GitHub</b>: <span class="mono">${PUB_NAME}</span> (trang web – chỉ thay khi có phiên bản mới) và <span class="mono">${DATA_FILE}</span> (tài liệu, câu hỏi, phiếu, danh sách lớp). Mỗi lần mở trang, giáo viên và học sinh đều tự đọc tệp nội dung mới nhất.</p>
+ <div class="pubstate ${dirty?"bad":"ok"}">${dirty?"⚠ Có thay đổi chưa xuất bản":"✅ Học sinh đang thấy nội dung mới nhất"} · ${rs} · Máy này có ${lessons.reduce((s,l)=>s+matsOf(l.id).length,0)} tài liệu, ${questions.length} câu hỏi</div>
+ <div class="grid2" style="gap:14px">
+ <div class="pubopt"><h4>🚀 Cách 1 – Xuất bản bằng một nút (khuyên dùng)</h4>
+  <div class="ghgrid"><label>Tài khoản GitHub<input id="ghOwner" value="${esc(c.owner)}" placeholder="phamducsn-nbk"></label><label>Kho (repository)<input id="ghRepo" value="${esc(c.repo)}" placeholder="vector"></label><label>Nhánh<input id="ghBranch" value="${esc(c.branch||"main")}"></label><label>Thư mục <span class="muted">(để trống nếu trang nằm ngay ngoài kho)</span><input id="ghDir" value="${esc(c.dir)}"></label></div>
+  <label style="margin-top:8px">Mã truy cập GitHub (token) ${c.token?`<span class="okline" style="font-weight:600">· đã lưu trên máy này</span>`:""}<input id="ghToken" type="password" autocomplete="off" placeholder="${c.token?"(đã lưu – để trống nếu không đổi)":"github_pat_…"}"></label>
+  <div class="actions" style="margin-top:10px"><button class="green" id="ghBtn" onclick="ghPublish()">🚀 Xuất bản lên GitHub ngay</button>${c.token?`<button class="secondary small" onclick="ghForget()">Xóa token khỏi máy này</button>`:""}</div>
+  <details style="margin-top:10px"><summary>Cách lấy mã truy cập (làm 1 lần, khoảng 2 phút)</summary><ol class="pubsteps" style="font-size:14px"><li>Đăng nhập github.com → ảnh đại diện → <b>Settings</b> → <b>Developer settings</b> → <b>Personal access tokens</b> → <b>Fine-grained tokens</b> → <b>Generate new token</b>.</li><li>Đặt tên (ví dụ “Vecto10”), <b>Expiration</b>: chọn hạn dùng (ví dụ 1 năm).</li><li><b>Repository access</b> → <b>Only select repositories</b> → chọn đúng kho <span class="mono">${esc(c.repo||"vector")}</span>.</li><li><b>Permissions</b> → <b>Repository permissions</b> → <b>Contents</b>: chọn <b>Read and write</b>.</li><li>Bấm <b>Generate token</b>, sao chép mã và dán vào ô trên.</li></ol><div class="muted">Mã chỉ được lưu trên trình duyệt của máy này, <b>không</b> nằm trong tệp xuất ra và học sinh không thấy được. Không dán mã này lên Zalo, email hay vào tài liệu.</div></details></div>
+ <div class="pubopt"><h4>⬇ Cách 2 – Tự tải lên GitHub</h4><ol class="pubsteps"><li><button onclick="exportJSON()">⬇ Tải tệp ${DATA_FILE}</button><div class="muted">Dung lượng khoảng ${fmtSize(sz*1.34+JSON.stringify(questions).length)}${nf?` · có ${nf} tệp tải lên từ máy được gói kèm – nên dùng link Google Drive cho nhẹ`:""}</div></li><li>Trên GitHub: <b>Add file</b> → <b>Upload files</b> → kéo tệp vào <b>cùng thư mục</b> với <span class="mono">${PUB_NAME}</span> (giữ đúng tên <span class="mono">${DATA_FILE}</span>) → <b>Commit changes</b>.</li><li>Chờ 1–2 phút, mở lại trang (F5).</li></ol></div></div>
+ ${gh?"":`<div class="muted" style="margin-top:8px">ℹ Cô đang mở trang từ máy tính. Dữ liệu chỉ tự đồng bộ khi mở trang qua link GitHub.</div>`}
+ <details style="margin-top:12px"><summary>Dùng không cần mạng: tải 1 tệp .html đã gói sẵn nội dung</summary><p class="muted">Tệp này là bản chụp tại thời điểm tải, dùng để chép cho học sinh học offline.</p><label class="check"><input type="checkbox" id="hideTeacher"> Ẩn nút “Chế độ giáo viên” trong tệp</label><button class="secondary" style="margin-top:8px" onclick="exportHTML()">⬇ Tải tệp .html đóng gói</button></details></div>`}
 function exportHTML(){let ck=runCheck("all").sum;if(ck.fix+ck.err&&!confirm(`Còn ${ck.fix} câu chưa sửa kí hiệu vectơ và ${ck.err} câu có lỗi.\nNên bấm “Kiểm tra và sửa ngay” trước khi gửi.\n\nVẫn tải về?`))return;let hb=document.getElementById("hideTeacher"),data=bundle({studentOnly:!!(hb&&hb.checked)}),json=JSON.stringify(data).replace(/</g,"\\u003c");
  let html=ORIGINAL_HTML.replace(/(<script id="vec-data" type="application\/json">)[\s\S]*?(<\/script>)/,(m,a,b)=>a+json+b);
  download(new Blob([html],{type:"text/html;charset=utf-8"}),PUB_NAME);localStorage.setItem("vec_pubAt",String(data.savedAt));
